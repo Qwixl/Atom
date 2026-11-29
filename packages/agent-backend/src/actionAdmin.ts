@@ -1,12 +1,15 @@
 import type { Express } from "express";
 import { createActionReserve, type ActionReserveRefKind } from "@qwixl/a2a-transport";
 import type { AgentKeyPair } from "@qwixl/protocol";
+import { gateAttestation, type AttestationStore } from "./attestationStore.js";
 import { deliverSignedObject } from "./deliverObject.js";
 import type { MlsSessionStore } from "./mlsSessions.js";
 
 export interface ActionAdminDeps {
   identity: AgentKeyPair;
   mlsStore: MlsSessionStore;
+  /** The owner's approval record. References are checked against it before any effect. */
+  attestations: AttestationStore | null;
 }
 
 interface PeerSendBody {
@@ -32,6 +35,9 @@ export function registerActionAdminRoutes(adminApp: Express, deps: ActionAdminDe
       return;
     }
     try {
+      if (!gateAttestation(deps.attestations, res, body.attestationRef, { use: "action-reserve" })) {
+        return;
+      }
       const object = await createActionReserve({
         identity: deps.identity,
         payload: {

@@ -90,7 +90,7 @@ describe("custody approval route", () => {
     });
     expect(verify.status).toBe(200);
     expect(verifyAuthenticationResponse).toHaveBeenCalledTimes(1);
-    expect(verifyAuthenticationResponse.mock.calls[0][0].expectedChallenge).toBe(issuedChallenge);
+    expect(verifyAuthenticationResponse.mock.calls[0]?.[0].expectedChallenge).toBe(issuedChallenge);
   });
 
   it("issues a different challenge for each approval of the same action", async () => {

@@ -7,6 +7,7 @@ import {
   type MonetaryAmount,
 } from "@qwixl/a2a-transport";
 import type { AgentKeyPair } from "@qwixl/protocol";
+import { gateAttestation, type AttestationStore } from "./attestationStore.js";
 import { deliverSignedObject } from "./deliverObject.js";
 import type { MlsSessionStore } from "./mlsSessions.js";
 import { MODE_H_HOLD_REFUSED, shouldRefuseModeHHold } from "./modeHHoldRefuse.js";
@@ -20,6 +21,13 @@ export interface PaymentAdminDeps {
   stripePublishableKey: string | null;
   stripeProductId: string | null;
   paymentRail?: PaymentRail;
+  /** The owner's approval record. References are checked against it before any effect. */
+  attestations: AttestationStore | null;
+  /** Spend-policy gate (D066). Holds are checked before the rail is called, as in /transactions/offer. */
+  evaluateCommerceSpend?: (input: {
+    amountMinor: number;
+    currency: string;
+  }) => { allowed: boolean; reason?: string; requiresChrome: boolean };
   /** BUS-01-HOLD-EVICT / PAYMENTS-HOLD — Mode H subject quarantine. */
   isModeHHoldSubject?: (subjectId: string) => boolean;
 }
@@ -93,6 +101,24 @@ export function registerPaymentAdminRoutes(adminApp: Express, deps: PaymentAdmin
     }
     try {
       const amount = parseAmount(body);
+      if (deps.evaluateCommerceSpend) {
+        const verdict = deps.evaluateCommerceSpend({
+          amountMinor: amount.amountMinor,
+          currency: amount.currency,
+        });
+        if (!verdict.allowed) {
+          res.status(402).json({ error: verdict.reason ?? "Spend policy blocked this hold" });
+          return;
+        }
+      }
+      if (
+        !gateAttestation(deps.attestations, res, body.attestationRef, {
+          use: "payment-hold",
+          transactionId: body.transactionId.trim(),
+        })
+      ) {
+        return;
+      }
       const rail = paymentRail(deps, body.stripeSecretKey);
       const hold = await rail.placeHold({
         transactionId: body.transactionId.trim(),
@@ -151,6 +177,14 @@ export function registerPaymentAdminRoutes(adminApp: Express, deps: PaymentAdmin
       return;
     }
     try {
+      if (
+        !gateAttestation(deps.attestations, res, body.attestationRef, {
+          use: "payment-capture",
+          transactionId: body.transactionId.trim(),
+        })
+      ) {
+        return;
+      }
       const rail = paymentRail(deps, body.stripeSecretKey);
       const amount =
         body.amountMinor !== undefined && body.currency

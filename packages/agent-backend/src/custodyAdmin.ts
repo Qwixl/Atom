@@ -13,6 +13,7 @@ import type {
 import type { AuthenticatorTransportFuture } from "@simplewebauthn/server";
 import { hashConsequentialAction } from "@qwixl/connector-custody";
 import { issueApprovalRef } from "./approvalRef.js";
+import { AttestationError, AttestationStore } from "./attestationStore.js";
 import type { ConnectorVault } from "./connectorVault.js";
 
 interface PendingApproval {
@@ -119,7 +120,11 @@ function expectedOrigins(primary: string): string | string[] {
   return extras.size > 0 ? [primary, ...extras] : primary;
 }
 
-export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault): void {
+export function registerCustodyAdminRoutes(
+  app: Express,
+  vault: ConnectorVault,
+  attestations: AttestationStore = new AttestationStore(vault),
+): void {
   app.get("/custody/status", (_req, res) => {
     res.json({
       vaultReady: true,
@@ -393,17 +398,48 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
   });
 
   app.get("/custody/store/attestations", (_req, res) => {
-    res.json({ entries: vault.getAttestations() });
+    res.json({
+      entries: attestations.list(),
+      signatures: attestations.signatures(),
+      signerDid: attestations.signerDid(),
+    });
   });
 
+  // The backend adds the entry to the end of the record and returns it. This
+  // is the path current shells use: the record's order is decided here.
+  app.post("/custody/store/attestations/append", async (req, res) => {
+    const body = req.body as {
+      surfaceId?: string;
+      action?: { id: string; kind: string; title: string; terms: Record<string, unknown> };
+      decision?: "approved" | "declined";
+    };
+    try {
+      const entry = await attestations.append({
+        surfaceId: body.surfaceId as string,
+        action: body.action as never,
+        decision: body.decision as "approved" | "declined",
+      });
+      res.json({ entry });
+    } catch (error) {
+      const status = error instanceof AttestationError ? 400 : 500;
+      res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  // Kept for older shells that upload the whole record. It is accepted only
+  // when it verifies and extends what is stored; it can no longer replace it.
   app.put("/custody/store/attestations", async (req, res) => {
     const body = req.body as { entries?: unknown[] };
     if (!Array.isArray(body.entries)) {
       res.status(400).json({ error: "entries array required" });
       return;
     }
-    await vault.setAttestations(body.entries);
-    res.json({ ok: true, count: body.entries.length });
+    const result = await attestations.replaceIfExtension(body.entries);
+    if (!result.ok) {
+      res.status(409).json({ error: result.reason });
+      return;
+    }
+    res.json({ ok: true, count: result.count });
   });
 
   app.get("/custody/store/chat-feed", (req, res) => {

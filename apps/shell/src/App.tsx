@@ -241,6 +241,7 @@ import { CustodySecurityPanel } from "./custody/CustodySecurityPanel.js";
 import { ConnectorsCatalog } from "./connectors/ConnectorsCatalog.js";
 import { requireCustodyApproval } from "./custody/approvalGate.js";
 import {
+  appendAttestation,
   loadAttestations,
   loadBrainIntents,
   loadChatFeed,
@@ -248,7 +249,6 @@ import {
   loadOwnerRecords,
   newStandingIntentId,
   notifyBrainSessionOpen,
-  saveAttestations,
   saveBrainIntents,
   saveChatFeed,
   saveOwnerProposals,
@@ -456,12 +456,17 @@ export function App() {
   const attestationLog = useMemo(
     () =>
       new AttestationLog({
-        persist: (entries) => {
+        // With an agent backend, the backend owns the approval record: it
+        // appends each entry, and refuses to rewrite history. The reference a
+        // payment carries is only accepted if it names an entry stored there.
+        remoteAppend: async (record) => {
           const config = loadCommsAgentConfig();
-          if (config.adminToken?.trim()) {
-            void saveAttestations(config, entries);
-            return;
-          }
+          if (!config.adminToken?.trim() && !usesSupabaseHostedAuth()) return null;
+          return appendAttestation<AttestationEntry>(config, record);
+        },
+        reload: () => loadAttestations<AttestationEntry>(loadCommsAgentConfig()),
+        // Without a backend the record is kept in this browser only.
+        persist: (entries) => {
           attestationPersistence.save([...entries]);
         },
         restore: attestationPersistence.load() as AttestationEntry[] | undefined,
@@ -756,6 +761,7 @@ export function App() {
           ownerProposalsPersistence.clear();
         }
         if (remoteAttestations.length > 0) {
+          attestationLog.adopt(remoteAttestations);
           setAttestations(remoteAttestations);
         }
         setProfileRecords(ownerStore.list());

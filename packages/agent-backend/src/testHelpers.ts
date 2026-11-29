@@ -46,3 +46,26 @@ export function installTestAdminToken(): () => void {
     else process.env.ATOM_ADMIN_TOKEN = prev;
   };
 }
+
+/**
+ * Record an approved decision in the server's approval record, as the shell
+ * does when the owner confirms an action, and return the reference routes
+ * expect. Payment and transaction routes refuse references that are not in
+ * that record.
+ */
+export async function recordApproval(
+  baseUrl: string,
+  terms: Record<string, unknown>,
+  title = "Confirm transaction",
+): Promise<string> {
+  const { entry } = await adminPostJson<{ entry: { seq: number; hash: string } }>(
+    baseUrl,
+    "/custody/store/attestations/append",
+    {
+      surfaceId: "test",
+      action: { id: crypto.randomUUID(), kind: "payment", title, terms },
+      decision: "approved",
+    },
+  );
+  return `attestation:${entry.seq}:${entry.hash.slice(0, 16)}`;
+}

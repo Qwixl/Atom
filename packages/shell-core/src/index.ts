@@ -30,7 +30,7 @@ export type { ResolvedNode, ResolvedSurface } from "./resolver.js";
 
 export { AttestationLog } from "./attestation.js";
 
-export type { AttestationEntry } from "./attestation.js";
+export type { AttestationEntry, AttestationRecord } from "./attestation.js";
 
 
 

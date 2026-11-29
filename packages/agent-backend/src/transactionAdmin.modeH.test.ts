@@ -11,6 +11,7 @@ describe("transactionAdmin Mode H hold rejection", () => {
     registerTransactionAdminRoutes(app, {
       stripeSecretKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: createMockPaymentRail(),
       store: {
         offerHold: async () => {
@@ -52,6 +53,7 @@ describe("transactionAdmin Mode H hold rejection", () => {
     registerTransactionAdminRoutes(app, {
       stripeSecretKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: createMockPaymentRail(),
       store: {
         offerHold: async () => {
@@ -91,6 +93,7 @@ describe("transactionAdmin Mode H hold rejection", () => {
     registerTransactionAdminRoutes(app, {
       stripeSecretKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: createMockPaymentRail(),
       store: {
         offerHold: async () => {
@@ -138,6 +141,7 @@ describe("transactionAdmin Mode H hold rejection", () => {
     registerTransactionAdminRoutes(app, {
       stripeSecretKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: createMockPaymentRail(),
       store: {
         offerHold: async () => {

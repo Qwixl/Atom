@@ -135,6 +135,21 @@ export async function loadAttestations<T>(config: CommsAgentConfig): Promise<T[]
   return body.entries ?? [];
 }
 
+/**
+ * Ask the backend to add one decision to the approval record. The backend
+ * decides the entry's sequence number and hash and returns the stored entry.
+ */
+export async function appendAttestation<T>(
+  config: CommsAgentConfig,
+  record: { surfaceId: string; action: unknown; decision: "approved" | "declined" },
+): Promise<T> {
+  const body = await custodyFetch<{ entry: T }>(config, "/custody/store/attestations/append", {
+    method: "POST",
+    body: JSON.stringify(record),
+  });
+  return body.entry;
+}
+
 export async function saveAttestations<T>(
   config: CommsAgentConfig,
   entries: readonly T[],
