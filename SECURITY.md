@@ -89,6 +89,59 @@ LLM connection metadata on production uses `sessionStorage` (tab-scoped); keys s
 - CORS limited to localhost shell/embed origins
 - **Not deployed** — do not expose without authentication
 
+## Approval enforcement
+
+Corrected in the November 2026 security release. Earlier versions described approval more strongly than the
+backend enforced it; see "What changed" below.
+
+| Control | Implementation |
+|---|---|
+| Passkey approval of an action | `/custody/approval/options` issues a WebAuthn challenge derived from the action's hash. `/custody/approval/verify` verifies only against that server-held challenge, then issues an approval reference |
+| Approval references (`approvalRef`) | Issued by the backend, held in memory, valid for five minutes, accepted once. A string that merely looks like a reference is refused |
+| Development bypass | Off unless `ATOM_ALLOW_DEV_APPROVAL_BYPASS=1`, and never available when `NODE_ENV=production` |
+| Approval record (attestations) | Kept by the agent backend. The backend appends each entry, verifies the hash chain, refuses any upload that rewrites or shortens stored history, and signs each entry with the agent's identity key |
+| Payment and commitment routes | `/payments/hold`, `/payments/capture`, `/transactions/offer`, `/transactions/confirm`, `/actions/reserve` and `/qualify/present` require an `attestationRef` naming an approved entry in the stored record, for the same transaction where the approved terms name one, used once for each purpose |
+| Spend policy | Applied to `/payments/hold` as well as `/transactions/offer` |
+| Counterparty messages | A confirmation, capture, release or receipt for a transaction is accepted only from that transaction's counterpart, and a confirmation must state the counterpart's own role |
+| `/send` | Refuses `action:*` purposes; those are sent only by their own routes |
+| External tools (MCP) | An empty allowlist allows no tools. List `"*"` to allow every tool on a server |
+| External AG-UI "brain" | The shell sends a backend token only to the owner's own agent backend, never to an external endpoint |
+| Passkey origin | Set `ATOM_WEBAUTHN_ORIGIN` and `ATOM_WEBAUTHN_RP_ID` in production so the origin is not taken from the request |
+
+### What changed
+
+Before this release:
+
+- any string beginning `passkey:` was accepted as an approval reference, and `dev-bypass:` was accepted in any
+  build that was not production;
+- passkey responses were verified against a challenge supplied by the client;
+- payment, transaction, reserve and qualify routes accepted any non-empty `attestationRef`;
+- the approval record was kept by the browser and replaced wholesale on upload, unsigned;
+- a payment could be captured on a confirmation from a party other than the payee, and a peer could send a
+  "payer" confirmation in the owner's place;
+- an MCP server added with an empty allowlist exposed every tool;
+- the shell could send a backend token to an external AG-UI endpoint.
+
+Upgrade the agent backend and the shell together: the backend now refuses payment references that are not in its
+own approval record, and only the updated shell records approvals there.
+
+### Known limits
+
+These are how Atom is built. They are stated here so that nobody relies on a stronger property than exists.
+
+| Limit | Detail |
+|---|---|
+| Message keys live on the agent backend | The agent's identity key, MLS session state and received messages are held by the backend process, on disk, unencrypted. "End-to-end" means between agent backends, not between people's devices. Whoever operates a backend can read that owner's messages. Self-host if that matters to you |
+| Approved terms are only partly bound | A route checks that an approval exists, was given, and is for the same transaction. It does not yet compare every approved term (for example the amount) with the request |
+| Approval state is in memory | Outstanding approval references are cancelled by a restart. Which approval-record entries have been used is also forgotten on restart |
+| Record signatures use a key on the same server | They show the record was not altered by someone without that key. They are not proof against the server's operator |
+| Coordination routes | Scheduling, RSVP, lists, location sharing and similar routes act on the owner's direct action in the shell and need a valid session, but no separate approval |
+| Session scope is broad | The `owner:runtime` session scope opens most backend routes |
+| Per-contact disclosure ticks | Saved with a contact but not consulted when data is disclosed. The shell labels them as a note |
+| Disclosure after approval | Once the owner approves giving guarded records to their model, nothing on the backend limits what the model then sends to a peer |
+| Push notifications | Notification title and body pass through the push provider |
+| Encryption library | Session encryption uses `ts-mls`, which states that it has had no formal security audit |
+
 ## Residual risks
 
 | Risk | Mitigation path |
