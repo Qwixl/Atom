@@ -127,6 +127,10 @@ spawnService(
       ATOM_ADMIN_TOKEN: ALICE_TOKEN,
       ATOM_DATA_DIR: aliceDataDir,
       AGENT_NAME: "Your agent",
+      // The demo shell runs without a registered passkey and sends
+      // "dev-bypass:" approval references. The backend accepts those only
+      // when this is set, and never in production.
+      ATOM_ALLOW_DEV_APPROVAL_BYPASS: "1",
     },
   },
 );
