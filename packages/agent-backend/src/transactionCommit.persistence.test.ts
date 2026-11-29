@@ -10,7 +10,7 @@ import { createMockPaymentRail } from "./payment/mockRail.js";
 import { startAgentServer } from "./server.js";
 import type { AgentBackendConfig } from "./config.js";
 import { testReachabilityDefaults } from "./config.js";
-import { adminGetJson, adminPostJson, installTestAdminToken } from "./testHelpers.js";
+import { adminGetJson, adminPostJson, installTestAdminToken, recordApproval } from "./testHelpers.js";
 import type { TransactionCommitRecord } from "./transactionCommitStore.js";
 
 /** Bind port 0 so Windows Hyper-V excluded ranges cannot EACCES a hard-coded port. */
@@ -93,7 +93,7 @@ describe("M13.6 durable commerce state", () => {
 
       await adminPostJson(base, "/transactions/offer", {
         transactionId,
-        attestationRef: "att-1",
+        attestationRef: await recordApproval(base, { transactionId }),
         paymentMethodId: "pm_mock",
         peerUrl: `${base}/inbox`,
         amountMinor: 500,

@@ -331,6 +331,7 @@ export class TransactionCommitStore {
     if (purpose === "action:capture" || purpose === "action:receipt") {
       this.recordChannel(transactionId, object);
       const record = this.records.get(transactionId);
+      if (record && !this.fromCounterpart(record, object)) return record;
       if (record) {
         record.phase = "captured";
         record.updatedAt = nowIso();
@@ -341,6 +342,7 @@ export class TransactionCommitStore {
     if (purpose === "action:release") {
       this.recordChannel(transactionId, object);
       const record = this.records.get(transactionId);
+      if (record && !this.fromCounterpart(record, object)) return record;
       if (
         record &&
         record.localRole === "payer" &&
@@ -367,6 +369,18 @@ export class TransactionCommitStore {
       return record;
     }
     return undefined;
+  }
+
+  /**
+   * Whether an inbound object comes from this transaction's other party. Only
+   * that party may confirm, capture, release or send a receipt for it. A
+   * transaction offered without a known counterpart DID is bound to the first
+   * party that answers.
+   */
+  private fromCounterpart(record: TransactionCommitRecord, object: DataObject): boolean {
+    if (object.issuerDid === this.deps.localDid) return false;
+    if (!record.peerDid) return true;
+    return record.peerDid === object.issuerDid;
   }
 
   private async ingestHold(object: DataObject): Promise<TransactionCommitRecord> {
@@ -412,6 +426,19 @@ export class TransactionCommitStore {
       this.setRecord(record);
     }
 
+    // A confirmation counts only when it comes from the transaction's other
+    // party and states that party's own role. Without these checks anyone who
+    // knew the transaction id could confirm on the payee's behalf, or send a
+    // "payer" confirmation that stood in for the local owner's approval.
+    if (!this.fromCounterpart(record, object)) {
+      throw new Error("Confirmation is not from this transaction's counterpart");
+    }
+    const counterpartRole = record.localRole === "payer" ? "payee" : "payer";
+    if (payload.role !== counterpartRole) {
+      throw new Error(`Confirmation claims role ${payload.role}; the counterpart is the ${counterpartRole}`);
+    }
+    if (!record.peerDid) record.peerDid = object.issuerDid;
+
     const partyConfirm: PartyConfirmRecord = {
       attestationRef: payload.attestationRef,
       objectId: object.id,
@@ -430,10 +457,12 @@ export class TransactionCommitStore {
 
     record.updatedAt = nowIso();
 
+    // Capture follows the payee's confirmation only when the payer's side was
+    // confirmed here, by the local owner, through an approved hold or confirm.
     if (
       record.localRole === "payer" &&
       record.railRef &&
-      record.payerConfirm &&
+      record.payerConfirm?.issuerDid === this.deps.localDid &&
       record.payeeConfirm
     ) {
       return this.captureRecord(record, record.payeeConfirm.attestationRef);

@@ -3,6 +3,7 @@ import type { MonetaryAmount } from "@qwixl/a2a-transport";
 import type { PaymentRail } from "./payment/types.js";
 import { createStripePaymentRail, resolveStripeSecretKey } from "./payment/stripeRail.js";
 import type { TransactionCommitStore } from "./transactionCommitStore.js";
+import { gateAttestation, type AttestationStore } from "./attestationStore.js";
 import { MODE_H_HOLD_REFUSED, shouldRefuseModeHHold } from "./modeHHoldRefuse.js";
 
 export interface TransactionAdminDeps {
@@ -10,6 +11,8 @@ export interface TransactionAdminDeps {
   stripeProductId: string | null;
   paymentRail?: PaymentRail;
   store: TransactionCommitStore;
+  /** The owner's approval record. References are checked against it before any effect. */
+  attestations: AttestationStore | null;
   /** Optional spend-policy gate (D066). When set, commerce holds are checked before rail.placeHold. */
   evaluateCommerceSpend?: (input: {
     amountMinor: number;
@@ -129,6 +132,14 @@ export function registerTransactionAdminRoutes(adminApp: Express, deps: Transact
           return;
         }
       }
+      if (
+        !gateAttestation(deps.attestations, res, body.attestationRef, {
+          use: "transaction-offer",
+          transactionId: body.transactionId.trim(),
+        })
+      ) {
+        return;
+      }
       resolveRail(deps, body.stripeSecretKey);
       const transaction = await deps.store.offerHold({
         transactionId: body.transactionId.trim(),
@@ -164,6 +175,14 @@ export function registerTransactionAdminRoutes(adminApp: Express, deps: Transact
       return;
     }
     try {
+      if (
+        !gateAttestation(deps.attestations, res, body.attestationRef, {
+          use: "transaction-confirm",
+          transactionId: body.transactionId.trim(),
+        })
+      ) {
+        return;
+      }
       const transaction = await deps.store.confirmLocal({
         transactionId: body.transactionId.trim(),
         attestationRef: body.attestationRef.trim(),

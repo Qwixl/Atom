@@ -128,6 +128,18 @@ app.get("/handles/check", handleCheckRateLimit, (req, res) => {
 });
 
 app.post("/signup", signupRateLimit, async (req, res) => {
+  // This route creates a hosted agent and returns its admin token for an email
+  // and a handle. It is meant for local development. In production it answers
+  // only to the operator secret, so that nobody can provision agents on the
+  // operator's hosts without signing in and paying through the operator's own
+  // account flow.
+  if (isProduction) {
+    if (!provisionSecret) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    if (!requireProvisionAuth(req, res)) return;
+  }
   if (!fleet) {
     res.status(503).json({ error: "Control plane starting" });
     return;

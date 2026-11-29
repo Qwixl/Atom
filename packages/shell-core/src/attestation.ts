@@ -1,10 +1,16 @@
 import type { ConsequentialAction, JsonObject } from "./types.js";
 
 /**
- * Local append-only record of what the user saw and decided at each action
- * of consequence (D010). UI-layer application of the local-signed-log
- * pattern from the ledger doc. v1: hash-chained, unsigned, in-memory with
- * an optional persistence hook.
+ * Append-only record of what the user saw and decided at each action of
+ * consequence (D010). UI-layer application of the local-signed-log pattern
+ * from the ledger doc.
+ *
+ * When the shell is connected to an agent backend, the backend owns the
+ * record: `remoteAppend` asks it to add the entry, and it decides the sequence
+ * number and hash, verifies and signs the chain, and refuses to rewrite
+ * history. This class then mirrors what the backend returned. Without a
+ * backend the record is local only: hash-chained, unsigned, with an optional
+ * persistence hook.
  */
 export interface AttestationEntry {
   seq: number;
@@ -29,23 +35,58 @@ async function sha256Hex(input: string): Promise<string> {
     .join("");
 }
 
+export interface AttestationRecord {
+  surfaceId: string;
+  action: ConsequentialAction;
+  decision: "approved" | "declined";
+}
+
 export class AttestationLog {
   private entries: AttestationEntry[] = [];
   private persist?: (entries: readonly AttestationEntry[]) => void;
+  private remoteAppend?: (record: AttestationRecord) => Promise<AttestationEntry | null>;
+  private reload?: () => Promise<AttestationEntry[]>;
 
   constructor(options?: {
     persist?: (entries: readonly AttestationEntry[]) => void;
     restore?: AttestationEntry[];
+    /**
+     * Ask the backend to append the entry. Return null when no backend is
+     * configured, and the entry is appended locally instead. If the backend is
+     * configured but the call fails, let the error propagate: the decision is
+     * then not recorded and the action must not proceed.
+     */
+    remoteAppend?: (record: AttestationRecord) => Promise<AttestationEntry | null>;
+    /** Fetch the backend's whole record, used when the local mirror is behind. */
+    reload?: () => Promise<AttestationEntry[]>;
   }) {
     this.persist = options?.persist;
+    this.remoteAppend = options?.remoteAppend;
+    this.reload = options?.reload;
     if (options?.restore) this.entries = [...options.restore];
   }
 
-  async append(record: {
-    surfaceId: string;
-    action: ConsequentialAction;
-    decision: "approved" | "declined";
-  }): Promise<AttestationEntry> {
+  /** Replace the local mirror with the backend's record. */
+  adopt(entries: readonly AttestationEntry[]): void {
+    this.entries = [...entries];
+  }
+
+  async append(record: AttestationRecord): Promise<AttestationEntry> {
+    const remote = await this.remoteAppend?.(record);
+    if (remote) {
+      const inStep =
+        remote.seq === this.entries.length &&
+        remote.previousHash === (this.entries.at(-1)?.hash ?? GENESIS_HASH);
+      if (inStep) {
+        this.entries.push(remote);
+      } else if (this.reload) {
+        // Another device added entries, or the local mirror was stale.
+        this.entries = [...(await this.reload())];
+      } else {
+        this.entries = [remote];
+      }
+      return remote;
+    }
     const previousHash = this.entries.at(-1)?.hash ?? GENESIS_HASH;
     const body = {
       seq: this.entries.length,

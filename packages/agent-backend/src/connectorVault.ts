@@ -208,6 +208,8 @@ interface ConnectorVaultPayload {
   ownerRecords?: unknown[];
   ownerProposals?: unknown[];
   attestations?: unknown[];
+  /** Agent-identity signatures over accepted attestation entries, by index. */
+  attestationSignatures?: (string | null)[];
   /** Workspace-keyed chat text history envelopes (shell Chat feed sync). */
   chatFeeds?: Record<string, unknown>;
   /** Owner-declared standing intents for the Agent Brain heartbeat (D077 / BK-42). */
@@ -714,8 +716,17 @@ export class ConnectorVault {
     return (this.payload.attestations ?? []) as T[];
   }
 
-  async setAttestations<T>(entries: T[]): Promise<void> {
+  getAttestationSignatures(): (string | null)[] {
+    return this.payload.attestationSignatures ?? [];
+  }
+
+  /**
+   * Store the attestation chain. Callers go through `AttestationStore`, which
+   * verifies the chain and refuses anything that rewrites stored history.
+   */
+  async setAttestations<T>(entries: T[], signatures?: (string | null)[]): Promise<void> {
     this.payload.attestations = entries;
+    if (signatures) this.payload.attestationSignatures = signatures;
     await this.persist();
   }
 

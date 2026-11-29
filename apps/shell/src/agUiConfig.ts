@@ -25,6 +25,35 @@ export function loadAgUiConfig(): AgUiAgentConfig {
   return { url: DEFAULT_AGUI_URL };
 }
 
+/** Whether the AG-UI endpoint is served by the owner's own agent backend. */
+export function isOwnAgentBackend(agUiUrl: string | undefined, adminUrl: string | undefined): boolean {
+  if (!agUiUrl?.trim() || !adminUrl?.trim()) return false;
+  try {
+    return new URL(agUiUrl.trim()).origin === new URL(adminUrl.trim()).origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Choose the bearer token to send to the AG-UI endpoint.
+ *
+ * A backend token (the scoped chat session token, or the root admin token as a
+ * fallback) is sent only when the endpoint is the owner's own agent backend.
+ * When the owner has pointed the shell at an external "brain", no backend
+ * token is sent: that token would let the external service call the backend's
+ * own routes.
+ */
+export function agUiBearerFor(input: {
+  agUiUrl: string | undefined;
+  adminUrl: string | undefined;
+  chatSessionBearer?: string | null;
+  adminToken?: string | null;
+}): string | undefined {
+  if (!isOwnAgentBackend(input.agUiUrl, input.adminUrl)) return undefined;
+  return input.chatSessionBearer?.trim() || input.adminToken?.trim() || undefined;
+}
+
 /**
  * Bearer auth for POST /agent.
  * Prefer a short-lived `chat:agui` session token; fall back to admin only if mint failed (M21.4).

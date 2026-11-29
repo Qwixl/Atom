@@ -80,8 +80,8 @@ reachability support on the Agent Card when the agent’s effective mode is
 - **Composition, not code generation.** Agents emit declarative compositions resolved against a catalog of vetted components. No arbitrary code crosses the agent boundary.
 - **The user owns the shell.** Rendering, trust decisions, and confirmation chrome belong to the person running it, not to any platform or counterpart.
 - **Nothing fails to render.** Every composition carries enough semantic structure to degrade to a plain, functional fallback when a component is missing.
-- **Attested decisions.** Every consequential action is recorded in a local, hash-chained attestation log with the exact terms displayed at decision time.
-- **Memory belongs to the owner.** Profile and preferences live in a portable store, not in the model or the platform. The model gets scoped slices per session; guarded records require explicit approval in shell chrome, every time.
+- **Attested decisions.** Every consequential action is recorded in a hash-chained attestation log with the exact terms displayed at decision time. When an agent backend is connected it keeps the record, refuses to rewrite it, and requires a recorded approval before a payment or commitment. See [SECURITY.md](SECURITY.md) for what is enforced and the known limits.
+- **Memory belongs to the owner.** Profile and preferences live in a portable store, not in the model or the platform. The model gets scoped slices per session; guarded records are given to the owner's model only after explicit approval in shell chrome, every time.
 - **Embeddable by design.** The engine (`shell-core`) is a standalone library any agent product can embed; the app is the reference host.
 
 ## Packages

@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { SchedulingSlot } from "@qwixl/a2a-transport";
 import {
   COORDINATION_PROPOSAL_PURPOSE,
@@ -103,7 +103,10 @@ export class CalendarFeedStore {
   }
 
   verifyToken(token: string | undefined): boolean {
-    return Boolean(token?.trim() && token.trim() === this.feedToken);
+    const offered = Buffer.from(token?.trim() ?? "", "utf8");
+    const expected = Buffer.from(this.feedToken, "utf8");
+    // Compare in constant time, so the response time says nothing about the token.
+    return offered.length === expected.length && offered.length > 0 && timingSafeEqual(offered, expected);
   }
 
   feedTokenHint(): string {

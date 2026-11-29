@@ -1,9 +1,12 @@
 import type { Express } from "express";
 import type { QualifyClaimSummary, QualifyVerificationMethod } from "@qwixl/a2a-transport";
+import { gateAttestation, type AttestationStore } from "./attestationStore.js";
 import type { QualifyStore } from "./qualifyStore.js";
 
 export interface QualifyAdminDeps {
   store: QualifyStore;
+  /** The owner's approval record. References are checked against it before any effect. */
+  attestations: AttestationStore | null;
 }
 
 function parseClaims(body: Record<string, unknown>): QualifyClaimSummary {
@@ -61,6 +64,14 @@ export function registerQualifyAdminRoutes(adminApp: Express, deps: QualifyAdmin
       return;
     }
     try {
+      if (
+        !gateAttestation(deps.attestations, res, body.attestationRef, {
+          use: "qualify-present",
+          transactionId: body.transactionId?.trim(),
+        })
+      ) {
+        return;
+      }
       const result = await deps.store.present({
         payload: {
           subjectId: body.subjectId.trim(),

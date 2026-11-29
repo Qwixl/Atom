@@ -50,6 +50,7 @@ describe("BUS-01 adversarial — A1 hold fallback", () => {
     registerTransactionAdminRoutes(app, {
       stripeSecretKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: createMockPaymentRail(),
       store: {
         offerHold: async () => {
@@ -103,6 +104,7 @@ describe("BUS-01 adversarial — A1 hold fallback", () => {
     registerTransactionAdminRoutes(app, {
       stripeSecretKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: createMockPaymentRail(),
       store: {
         offerHold: async () => {

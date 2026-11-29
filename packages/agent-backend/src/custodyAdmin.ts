@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Express, Request } from "express";
 import {
   generateAuthenticationOptions,
@@ -12,16 +12,65 @@ import type {
 } from "@simplewebauthn/server";
 import type { AuthenticatorTransportFuture } from "@simplewebauthn/server";
 import { hashConsequentialAction } from "@qwixl/connector-custody";
+import { issueApprovalRef } from "./approvalRef.js";
+import { AttestationError, AttestationStore } from "./attestationStore.js";
 import type { ConnectorVault } from "./connectorVault.js";
 
 interface PendingApproval {
   actionHash: string;
+  /** The WebAuthn challenge this server issued for the action. */
+  challenge: string;
   expiresAt: number;
 }
 
 const pendingApprovals = new Map<string, PendingApproval>();
 
+const CEREMONY_TTL_MS = 2 * 60_000;
+
+/**
+ * Challenges this server issued for passkey registration and vault unlock,
+ * each usable once. A response is verified only against a challenge found
+ * here, never against one the client supplies.
+ */
+const pendingChallenges = new Map<string, { purpose: "register" | "unlock"; expiresAt: number }>();
+
+function rememberChallenge(challenge: string, purpose: "register" | "unlock"): void {
+  const now = Date.now();
+  for (const [key, value] of pendingChallenges) {
+    if (value.expiresAt <= now) pendingChallenges.delete(key);
+  }
+  pendingChallenges.set(challenge, { purpose, expiresAt: now + CEREMONY_TTL_MS });
+}
+
+function takeChallenge(challenge: string | undefined, purpose: "register" | "unlock"): string | null {
+  if (!challenge) return null;
+  const pending = pendingChallenges.get(challenge);
+  pendingChallenges.delete(challenge);
+  if (!pending || pending.purpose !== purpose || pending.expiresAt <= Date.now()) return null;
+  return challenge;
+}
+
+/**
+ * The challenge for approving one action is derived from that action's hash
+ * and a fresh random value, so the passkey's signature covers the action.
+ */
+function approvalChallenge(actionHash: string): Uint8Array<ArrayBuffer> {
+  const digest = createHash("sha256")
+    .update(actionHash)
+    .update(":")
+    .update(randomBytes(32))
+    .digest();
+  // Copy into a plain ArrayBuffer-backed array, which is what the WebAuthn library accepts.
+  const challenge = new Uint8Array(new ArrayBuffer(digest.length));
+  challenge.set(digest);
+  return challenge;
+}
+
 function readOrigin(req: Request): string {
+  // When the deployment knows its own address, use that and ignore what the
+  // request claims. Set ATOM_WEBAUTHN_ORIGIN (and ATOM_WEBAUTHN_RP_ID) in production.
+  const pinned = process.env.ATOM_WEBAUTHN_ORIGIN?.trim();
+  if (pinned) return pinned;
   const origin = req.get("origin")?.trim();
   if (origin) return origin;
   const referer = req.get("referer")?.trim();
@@ -75,7 +124,11 @@ function expectedOrigins(primary: string): string | string[] {
   return extras.size > 0 ? [primary, ...extras] : primary;
 }
 
-export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault): void {
+export function registerCustodyAdminRoutes(
+  app: Express,
+  vault: ConnectorVault,
+  attestations: AttestationStore = new AttestationStore(vault),
+): void {
   app.get("/custody/status", (_req, res) => {
     res.json({
       vaultReady: true,
@@ -99,6 +152,7 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
           userVerification: "required",
         },
       });
+      rememberChallenge(options.challenge, "register");
       res.json({ options, origin });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
@@ -117,9 +171,14 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
         res.status(400).json({ error: "response and challenge required" });
         return;
       }
+      const registrationChallenge = takeChallenge(body.challenge, "register");
+      if (!registrationChallenge) {
+        res.status(400).json({ error: "Registration session expired; start again" });
+        return;
+      }
       const verification = await verifyRegistrationResponse({
         response: body.response,
-        expectedChallenge: body.challenge,
+        expectedChallenge: registrationChallenge,
         expectedOrigin: expectedOrigins(expectedOrigin),
         expectedRPID: rpID,
         requireUserVerification: true,
@@ -167,17 +226,19 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
       }
       const actionId = body.action.id;
       const actionHash = hashConsequentialAction(body.action);
-      pendingApprovals.set(actionId, {
-        actionHash,
-        expiresAt: Date.now() + 2 * 60_000,
-      });
       const options = await generateAuthenticationOptions({
         rpID,
+        challenge: approvalChallenge(actionHash),
         userVerification: "required",
         allowCredentials: vault.listWebAuthnCredentials().map((cred) => ({
           id: cred.id,
           transports: cred.transports as AuthenticatorTransportFuture[] | undefined,
         })),
+      });
+      pendingApprovals.set(actionId, {
+        actionHash,
+        challenge: options.challenge,
+        expiresAt: Date.now() + CEREMONY_TTL_MS,
       });
       res.json({ options, origin: expectedOrigin, actionId, actionHash });
     } catch (error) {
@@ -201,6 +262,7 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
           transports: cred.transports as AuthenticatorTransportFuture[] | undefined,
         })),
       });
+      rememberChallenge(options.challenge, "unlock");
       res.json({ options, origin: expectedOrigin });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
@@ -226,9 +288,14 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
         res.status(401).json({ error: "Unknown passkey credential" });
         return;
       }
+      const unlockChallenge = takeChallenge(body.challenge, "unlock");
+      if (!unlockChallenge) {
+        res.status(400).json({ error: "Unlock session expired; start again" });
+        return;
+      }
       const verification = await verifyAuthenticationResponse({
         response: body.response,
-        expectedChallenge: body.challenge,
+        expectedChallenge: unlockChallenge,
         expectedOrigin: expectedOrigins(expectedOrigin),
         expectedRPID: rpID,
         requireUserVerification: true,
@@ -260,8 +327,8 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
         response?: AuthenticationResponseJSON;
         challenge?: string;
       };
-      if (!body.actionId || !body.actionHash || !body.response || !body.challenge) {
-        res.status(400).json({ error: "actionId, actionHash, response, and challenge required" });
+      if (!body.actionId || !body.actionHash || !body.response) {
+        res.status(400).json({ error: "actionId, actionHash, and response required" });
         return;
       }
       const pending = pendingApprovals.get(body.actionId);
@@ -277,9 +344,11 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
         res.status(401).json({ error: "Unknown passkey credential" });
         return;
       }
+      // Verify against the challenge this server issued for this action. A
+      // challenge sent by the client is ignored.
       const verification = await verifyAuthenticationResponse({
         response: body.response,
-        expectedChallenge: body.challenge,
+        expectedChallenge: pending.challenge,
         expectedOrigin: expectedOrigins(expectedOrigin),
         expectedRPID: rpID,
         requireUserVerification: true,
@@ -297,7 +366,7 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
       await vault.updateWebAuthnCounter(credential.id, verification.authenticationInfo.newCounter);
       res.json({
         approved: true,
-        approvalRef: `passkey:${body.actionId}:${randomBytes(8).toString("hex")}`,
+        approvalRef: issueApprovalRef({ actionId: body.actionId, actionHash: pending.actionHash }),
       });
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
@@ -333,17 +402,48 @@ export function registerCustodyAdminRoutes(app: Express, vault: ConnectorVault):
   });
 
   app.get("/custody/store/attestations", (_req, res) => {
-    res.json({ entries: vault.getAttestations() });
+    res.json({
+      entries: attestations.list(),
+      signatures: attestations.signatures(),
+      signerDid: attestations.signerDid(),
+    });
   });
 
+  // The backend adds the entry to the end of the record and returns it. This
+  // is the path current shells use: the record's order is decided here.
+  app.post("/custody/store/attestations/append", async (req, res) => {
+    const body = req.body as {
+      surfaceId?: string;
+      action?: { id: string; kind: string; title: string; terms: Record<string, unknown> };
+      decision?: "approved" | "declined";
+    };
+    try {
+      const entry = await attestations.append({
+        surfaceId: body.surfaceId as string,
+        action: body.action as never,
+        decision: body.decision as "approved" | "declined",
+      });
+      res.json({ entry });
+    } catch (error) {
+      const status = error instanceof AttestationError ? 400 : 500;
+      res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+
+  // Kept for older shells that upload the whole record. It is accepted only
+  // when it verifies and extends what is stored; it can no longer replace it.
   app.put("/custody/store/attestations", async (req, res) => {
     const body = req.body as { entries?: unknown[] };
     if (!Array.isArray(body.entries)) {
       res.status(400).json({ error: "entries array required" });
       return;
     }
-    await vault.setAttestations(body.entries);
-    res.json({ ok: true, count: body.entries.length });
+    const result = await attestations.replaceIfExtension(body.entries);
+    if (!result.ok) {
+      res.status(409).json({ error: result.reason });
+      return;
+    }
+    res.json({ ok: true, count: result.count });
   });
 
   app.get("/custody/store/chat-feed", (req, res) => {

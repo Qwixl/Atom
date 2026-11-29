@@ -37,6 +37,8 @@ import { loadOrCreateAdminToken, requireAdminAuth, adminTokenPath, isAdminAuth, 
 import { mintSessionToken, parseSessionTtlMs, isSessionScope, type SessionScope } from "./sessionToken.js";
 import { agentConnectionPath, writeAgentConnectionFile } from "./agentConnectionFile.js";
 import { registerAdminDataRoutes } from "./adminDataRoutes.js";
+import { AttestationStore } from "./attestationStore.js";
+import { isCommitmentPurpose } from "./sendPolicy.js";
 import { registerCustodyAdminRoutes } from "./custodyAdmin.js";
 import { registerBrainAdminRoutes } from "./brainAdmin.js";
 import { BrainScheduler } from "./brainScheduler.js";
@@ -636,7 +638,9 @@ export async function startAgentServer(options: StartAgentServerOptions = {}): P
     calendarFeed,
     inbox,
   });
-  registerActionAdminRoutes(adminApp, { identity, mlsStore });
+  // One approval record for every route that needs an approval reference.
+  const attestationStore = new AttestationStore(connectorVault, identity);
+  registerActionAdminRoutes(adminApp, { identity, mlsStore, attestations: attestationStore });
   registerPaymentAdminRoutes(adminApp, {
     identity,
     mlsStore,
@@ -644,6 +648,17 @@ export async function startAgentServer(options: StartAgentServerOptions = {}): P
     stripePublishableKey: config.stripePublishableKey,
     stripeProductId: config.stripeProductId,
     paymentRail: options.paymentRail,
+    attestations: attestationStore,
+    evaluateCommerceSpend: ({ amountMinor, currency }) =>
+      evaluateSpend(
+        { budgetLedger, stripeSecretKey: config.stripeSecretKey, platformFeeBps: 0 },
+        {
+          workspaceId: process.env.ATOM_WORKSPACE_ID?.trim() || "personal",
+          category: "commerce",
+          amountMinor,
+          currency,
+        },
+      ),
     isModeHHoldSubject: (subjectId) => businessStore.isModeHHoldSubject(subjectId),
   });
   registerBillingAdminRoutes(adminApp, {
@@ -660,6 +675,7 @@ export async function startAgentServer(options: StartAgentServerOptions = {}): P
     stripeProductId: config.stripeProductId,
     paymentRail: options.paymentRail,
     store: transactionStore,
+    attestations: attestationStore,
     workspaceId: process.env.ATOM_WORKSPACE_ID?.trim() || "personal",
     applicationFeeMinor: 0,
     connectAccountId: process.env.ATOM_STRIPE_CONNECT_ACCOUNT_ID?.trim() || null,
@@ -693,7 +709,7 @@ export async function startAgentServer(options: StartAgentServerOptions = {}): P
       }
     },
   });
-  registerQualifyAdminRoutes(adminApp, { store: qualifyStore });
+  registerQualifyAdminRoutes(adminApp, { store: qualifyStore, attestations: attestationStore });
   registerChannelAdminRoutes(adminApp, { store: channelStore });
   registerBusinessAdminRoutes(adminApp, {
     catalog: catalogStore,
@@ -710,7 +726,7 @@ export async function startAgentServer(options: StartAgentServerOptions = {}): P
     allowedOrigins: config.allowedOrigins,
   });
   registerMcpAdminRoutes(adminApp, { store: mcpServersStore, runtime: mcpRuntime });
-  registerCustodyAdminRoutes(adminApp, connectorVault);
+  registerCustodyAdminRoutes(adminApp, connectorVault, attestationStore);
 
   let banLadder: import("./banLadder.js").BanLadderStore | null = null;
   {
@@ -1003,6 +1019,13 @@ export async function startAgentServer(options: StartAgentServerOptions = {}): P
       }
       if (!trustedAgents.shouldAllowOutbound(body.peerDid?.trim())) {
         res.status(403).json({ error: "Contact is blocked — unblock to send messages" });
+        return;
+      }
+      // Commitments are sent only by their own routes, which need a recorded approval.
+      if (isCommitmentPurpose(body.message.governance.purpose)) {
+        res.status(403).json({
+          error: `Purpose ${body.message.governance.purpose} cannot be sent through /send; use its own route`,
+        });
         return;
       }
 

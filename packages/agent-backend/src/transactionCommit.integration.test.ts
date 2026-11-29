@@ -9,7 +9,7 @@ import { createMockPaymentRail } from "./payment/mockRail.js";
 import { startAgentServer } from "./server.js";
 import type { AgentBackendConfig } from "./config.js";
 import { testReachabilityDefaults } from "./config.js";
-import { adminGetJson, adminPostJson, installTestAdminToken } from "./testHelpers.js";
+import { adminGetJson, adminPostJson, installTestAdminToken, recordApproval } from "./testHelpers.js";
 
 async function writeIdentityFile(filePath: string): Promise<string> {
   const keyPair = await generateAgentKeyPair();
@@ -102,7 +102,7 @@ describe("M11.3 transaction commit choreography", () => {
           transactionId,
           peerUrl: bobPeer,
           peerDid: bobHealth.did,
-          attestationRef: "attestation:1:payer-hold",
+          attestationRef: await recordApproval(aliceBase, { transactionId }),
           paymentMethodId: "pm_mock",
           amountMinor: 5000,
           currency: "EUR",
@@ -127,7 +127,7 @@ describe("M11.3 transaction commit choreography", () => {
         "/transactions/confirm",
         {
           transactionId,
-          attestationRef: "attestation:2:payee-confirm",
+          attestationRef: await recordApproval(bobBase, { transactionId }),
           peerUrl: alicePeer,
           peerDid: aliceHealth.did,
           encrypt: false,

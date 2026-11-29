@@ -241,14 +241,16 @@ import { CustodySecurityPanel } from "./custody/CustodySecurityPanel.js";
 import { ConnectorsCatalog } from "./connectors/ConnectorsCatalog.js";
 import { requireCustodyApproval } from "./custody/approvalGate.js";
 import {
+  AttestationAppendUnsupportedError,
+  appendAttestation,
   loadAttestations,
+  saveAttestations,
   loadBrainIntents,
   loadChatFeed,
   loadOwnerProposals,
   loadOwnerRecords,
   newStandingIntentId,
   notifyBrainSessionOpen,
-  saveAttestations,
   saveBrainIntents,
   saveChatFeed,
   saveOwnerProposals,
@@ -312,7 +314,7 @@ import {
   SHOW_DEV_WORKFLOWS,
   usesSupabaseHostedAuth,
 } from "./hostConfig.js";
-import { AGUI_CONFIG_KEY, DEFAULT_AGUI_URL, agUiAuthHeaders, loadAgUiConfig, saveAgUiConfigForAgent } from "./agUiConfig.js";
+import { AGUI_CONFIG_KEY, DEFAULT_AGUI_URL, agUiAuthHeaders, agUiBearerFor, loadAgUiConfig, saveAgUiConfigForAgent } from "./agUiConfig.js";
 import { validateProductionAgUiUrl } from "./productionGuard.js";
 import { applyAtomSkin, ATOM_SKINS, isAtomSkinId, type AtomSkinId } from "@qwixl/skin-default/tokens";
 import {
@@ -453,15 +455,39 @@ export function App() {
     return c;
   }, []);
 
+  // Set when the connected agent backend predates the attestation append route.
+  const backendLacksAttestationAppend = useRef(false);
   const attestationLog = useMemo(
     () =>
       new AttestationLog({
+        // With an agent backend, the backend owns the approval record: it
+        // appends each entry, and refuses to rewrite history. The reference a
+        // payment carries is only accepted if it names an entry stored there.
+        remoteAppend: async (record) => {
+          const config = loadCommsAgentConfig();
+          if (!config.adminToken?.trim() && !usesSupabaseHostedAuth()) return null;
+          if (backendLacksAttestationAppend.current) return null;
+          try {
+            return await appendAttestation<AttestationEntry>(config, record);
+          } catch (error) {
+            // An agent backend from before the append route answers 404. Keep
+            // working with it the old way (local chain, uploaded whole) until
+            // it is upgraded. Any other failure stops the decision.
+            if (error instanceof AttestationAppendUnsupportedError) {
+              backendLacksAttestationAppend.current = true;
+              return null;
+            }
+            throw error;
+          }
+        },
+        reload: () => loadAttestations<AttestationEntry>(loadCommsAgentConfig()),
         persist: (entries) => {
           const config = loadCommsAgentConfig();
-          if (config.adminToken?.trim()) {
+          if (backendLacksAttestationAppend.current && config.adminToken?.trim()) {
             void saveAttestations(config, entries);
             return;
           }
+          // Without a backend the record is kept in this browser only.
           attestationPersistence.save([...entries]);
         },
         restore: attestationPersistence.load() as AttestationEntry[] | undefined,
@@ -756,6 +782,7 @@ export function App() {
           ownerProposalsPersistence.clear();
         }
         if (remoteAttestations.length > 0) {
+          attestationLog.adopt(remoteAttestations);
           setAttestations(remoteAttestations);
         }
         setProfileRecords(ownerStore.list());
@@ -1575,10 +1602,17 @@ export function App() {
   }, [vaultUnlocked, openFromToolCall]);
 
   const agUiSessionKey = provider === "ag-ui" ? agUiConfig.url : null;
+  // A backend token goes only to the owner's own agent backend, never to an
+  // external brain the shell has been pointed at.
   const agUiBearer =
-    chatSessionBearer?.trim() ||
-    (provider === "ag-ui" ? loadCommsAgentConfig().adminToken?.trim() : undefined) ||
-    undefined;
+    provider === "ag-ui"
+      ? agUiBearerFor({
+          agUiUrl: agUiConfig.url,
+          adminUrl: loadCommsAgentConfig().adminUrl,
+          chatSessionBearer,
+          adminToken: loadCommsAgentConfig().adminToken,
+        })
+      : undefined;
   const session: ShellSession = useMemo(() => {
     if (provider === "llm" && llmConfig) {
       return new LlmAgentSession(llmConfig, catalog, profileProvider, {

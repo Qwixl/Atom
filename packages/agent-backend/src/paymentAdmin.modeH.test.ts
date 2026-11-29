@@ -36,6 +36,7 @@ describe("paymentAdmin Mode H hold rejection (BUS-01-PAYMENTS-HOLD)", () => {
       stripeSecretKey: null,
       stripePublishableKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: railWithPlaceHold(() => {
         placeHoldCalled = true;
       }, true),
@@ -79,6 +80,7 @@ describe("paymentAdmin Mode H hold rejection (BUS-01-PAYMENTS-HOLD)", () => {
       stripeSecretKey: null,
       stripePublishableKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: createMockPaymentRail(),
       isModeHHoldSubject: () => false,
     });
@@ -116,6 +118,7 @@ describe("paymentAdmin Mode H hold rejection (BUS-01-PAYMENTS-HOLD)", () => {
       stripeSecretKey: null,
       stripePublishableKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: railWithPlaceHold(() => {
         placeHoldCalled = true;
       }, true),
@@ -158,6 +161,7 @@ describe("paymentAdmin Mode H hold rejection (BUS-01-PAYMENTS-HOLD)", () => {
       stripeSecretKey: null,
       stripePublishableKey: null,
       stripeProductId: null,
+      attestations: null,
       paymentRail: railWithPlaceHold(() => {
         placeHoldCalled = true;
       }),
@@ -215,6 +219,7 @@ describe("paymentAdmin Mode H hold rejection (BUS-01-PAYMENTS-HOLD)", () => {
         stripeSecretKey: null,
         stripePublishableKey: null,
         stripeProductId: null,
+        attestations: null,
         paymentRail: railWithPlaceHold(() => {
           placeHoldCalled = true;
         }, true),

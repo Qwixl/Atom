@@ -2605,6 +2605,13 @@ export function CommsPanel({
                   {ownerCategories.length > 0 ? (
                     <section className="comms-contact-section">
                       <h3 className="comms-contact-section-title">Disclosure</h3>
+                      {/* These ticks are saved with the contact but nothing reads them
+                          when data is disclosed. The note says so, so nobody relies on them. */}
+                      <p className="comms-disclosure-note">
+                        A note for your own reference. These ticks are saved with this contact, but
+                        Atom does not yet use them to allow or block anything. Guarded records still
+                        need your approval each time.
+                      </p>
                       <ul className="comms-disclosure-list">
                         {ownerCategories.map((category) => {
                           const checked = selected.standingDisclosure?.includes(category) ?? false;
