@@ -139,15 +139,32 @@ export async function loadAttestations<T>(config: CommsAgentConfig): Promise<T[]
  * Ask the backend to add one decision to the approval record. The backend
  * decides the entry's sequence number and hash and returns the stored entry.
  */
+/** The connected agent backend predates the attestation append route. */
+export class AttestationAppendUnsupportedError extends Error {}
+
 export async function appendAttestation<T>(
   config: CommsAgentConfig,
   record: { surfaceId: string; action: unknown; decision: "approved" | "declined" },
 ): Promise<T> {
-  const body = await custodyFetch<{ entry: T }>(config, "/custody/store/attestations/append", {
+  const base = config.adminUrl.replace(/\/$/, "");
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const bearer = custodyBearer(config);
+  if (bearer) headers.Authorization = `Bearer ${bearer}`;
+  const resp = await fetch(`${base}/custody/store/attestations/append`, {
     method: "POST",
+    headers,
     body: JSON.stringify(record),
   });
-  return body.entry;
+  if (resp.status === 404) {
+    throw new AttestationAppendUnsupportedError("Agent backend has no attestation append route");
+  }
+  if (!resp.ok) {
+    const body = (await resp.json().catch(() => ({}))) as { error?: string };
+    throw new Error(
+      formatAgentError(new Error(body.error ?? `Custody request failed (${resp.status})`)),
+    );
+  }
+  return ((await resp.json()) as { entry: T }).entry;
 }
 
 export async function saveAttestations<T>(

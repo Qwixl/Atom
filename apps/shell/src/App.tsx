@@ -241,8 +241,10 @@ import { CustodySecurityPanel } from "./custody/CustodySecurityPanel.js";
 import { ConnectorsCatalog } from "./connectors/ConnectorsCatalog.js";
 import { requireCustodyApproval } from "./custody/approvalGate.js";
 import {
+  AttestationAppendUnsupportedError,
   appendAttestation,
   loadAttestations,
+  saveAttestations,
   loadBrainIntents,
   loadChatFeed,
   loadOwnerProposals,
@@ -453,6 +455,8 @@ export function App() {
     return c;
   }, []);
 
+  // Set when the connected agent backend predates the attestation append route.
+  const backendLacksAttestationAppend = useRef(false);
   const attestationLog = useMemo(
     () =>
       new AttestationLog({
@@ -462,11 +466,28 @@ export function App() {
         remoteAppend: async (record) => {
           const config = loadCommsAgentConfig();
           if (!config.adminToken?.trim() && !usesSupabaseHostedAuth()) return null;
-          return appendAttestation<AttestationEntry>(config, record);
+          if (backendLacksAttestationAppend.current) return null;
+          try {
+            return await appendAttestation<AttestationEntry>(config, record);
+          } catch (error) {
+            // An agent backend from before the append route answers 404. Keep
+            // working with it the old way (local chain, uploaded whole) until
+            // it is upgraded. Any other failure stops the decision.
+            if (error instanceof AttestationAppendUnsupportedError) {
+              backendLacksAttestationAppend.current = true;
+              return null;
+            }
+            throw error;
+          }
         },
         reload: () => loadAttestations<AttestationEntry>(loadCommsAgentConfig()),
-        // Without a backend the record is kept in this browser only.
         persist: (entries) => {
+          const config = loadCommsAgentConfig();
+          if (backendLacksAttestationAppend.current && config.adminToken?.trim()) {
+            void saveAttestations(config, entries);
+            return;
+          }
+          // Without a backend the record is kept in this browser only.
           attestationPersistence.save([...entries]);
         },
         restore: attestationPersistence.load() as AttestationEntry[] | undefined,
