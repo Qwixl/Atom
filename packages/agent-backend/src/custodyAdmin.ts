@@ -67,6 +67,10 @@ function approvalChallenge(actionHash: string): Uint8Array<ArrayBuffer> {
 }
 
 function readOrigin(req: Request): string {
+  // When the deployment knows its own address, use that and ignore what the
+  // request claims. Set ATOM_WEBAUTHN_ORIGIN (and ATOM_WEBAUTHN_RP_ID) in production.
+  const pinned = process.env.ATOM_WEBAUTHN_ORIGIN?.trim();
+  if (pinned) return pinned;
   const origin = req.get("origin")?.trim();
   if (origin) return origin;
   const referer = req.get("referer")?.trim();

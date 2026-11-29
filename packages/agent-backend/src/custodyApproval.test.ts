@@ -149,3 +149,22 @@ describe("custody approval route", () => {
     expect(verifyAuthenticationResponse).not.toHaveBeenCalled();
   });
 });
+
+describe("custody passkey origin", () => {
+  it("uses the configured origin instead of the request's when one is set", async () => {
+    process.env.ATOM_WEBAUTHN_ORIGIN = "https://pinned.example";
+    try {
+      const { call } = harness();
+      const begin = await call("POST /custody/approval/options", { action });
+      expect(begin.json.origin).toBe("https://pinned.example");
+    } finally {
+      delete process.env.ATOM_WEBAUTHN_ORIGIN;
+    }
+  });
+
+  it("falls back to the request's origin when none is configured", async () => {
+    const { call } = harness();
+    const begin = await call("POST /custody/approval/options", { action });
+    expect(begin.json.origin).toBe("https://agent.example");
+  });
+});

@@ -312,7 +312,7 @@ import {
   SHOW_DEV_WORKFLOWS,
   usesSupabaseHostedAuth,
 } from "./hostConfig.js";
-import { AGUI_CONFIG_KEY, DEFAULT_AGUI_URL, agUiAuthHeaders, loadAgUiConfig, saveAgUiConfigForAgent } from "./agUiConfig.js";
+import { AGUI_CONFIG_KEY, DEFAULT_AGUI_URL, agUiAuthHeaders, agUiBearerFor, loadAgUiConfig, saveAgUiConfigForAgent } from "./agUiConfig.js";
 import { validateProductionAgUiUrl } from "./productionGuard.js";
 import { applyAtomSkin, ATOM_SKINS, isAtomSkinId, type AtomSkinId } from "@qwixl/skin-default/tokens";
 import {
@@ -1581,10 +1581,17 @@ export function App() {
   }, [vaultUnlocked, openFromToolCall]);
 
   const agUiSessionKey = provider === "ag-ui" ? agUiConfig.url : null;
+  // A backend token goes only to the owner's own agent backend, never to an
+  // external brain the shell has been pointed at.
   const agUiBearer =
-    chatSessionBearer?.trim() ||
-    (provider === "ag-ui" ? loadCommsAgentConfig().adminToken?.trim() : undefined) ||
-    undefined;
+    provider === "ag-ui"
+      ? agUiBearerFor({
+          agUiUrl: agUiConfig.url,
+          adminUrl: loadCommsAgentConfig().adminUrl,
+          chatSessionBearer,
+          adminToken: loadCommsAgentConfig().adminToken,
+        })
+      : undefined;
   const session: ShellSession = useMemo(() => {
     if (provider === "llm" && llmConfig) {
       return new LlmAgentSession(llmConfig, catalog, profileProvider, {

@@ -38,6 +38,7 @@ import { mintSessionToken, parseSessionTtlMs, isSessionScope, type SessionScope 
 import { agentConnectionPath, writeAgentConnectionFile } from "./agentConnectionFile.js";
 import { registerAdminDataRoutes } from "./adminDataRoutes.js";
 import { AttestationStore } from "./attestationStore.js";
+import { isCommitmentPurpose } from "./sendPolicy.js";
 import { registerCustodyAdminRoutes } from "./custodyAdmin.js";
 import { registerBrainAdminRoutes } from "./brainAdmin.js";
 import { BrainScheduler } from "./brainScheduler.js";
@@ -1018,6 +1019,13 @@ export async function startAgentServer(options: StartAgentServerOptions = {}): P
       }
       if (!trustedAgents.shouldAllowOutbound(body.peerDid?.trim())) {
         res.status(403).json({ error: "Contact is blocked — unblock to send messages" });
+        return;
+      }
+      // Commitments are sent only by their own routes, which need a recorded approval.
+      if (isCommitmentPurpose(body.message.governance.purpose)) {
+        res.status(403).json({
+          error: `Purpose ${body.message.governance.purpose} cannot be sent through /send; use its own route`,
+        });
         return;
       }
 

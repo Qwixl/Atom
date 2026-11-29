@@ -10,5 +10,5 @@ export type {
 export { McpStdioSession, withMcpStdioSession } from "./stdioSession.js";
 export { McpHttpSession, withMcpHttpSession } from "./httpSession.js";
 export { withMcpServerSession, type McpSessionApi, type McpServerConnectOptions } from "./serverSession.js";
-export { isMcpToolAllowed } from "./allowlist.js";
+export { MCP_ALL_TOOLS, isMcpToolAllowed } from "./allowlist.js";
 export { uiResourceUriFromToolMeta, mapSdkTool } from "./resourceMap.js";
